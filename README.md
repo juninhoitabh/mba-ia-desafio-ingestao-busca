@@ -1,155 +1,105 @@
 # Ingestão e Busca Semântica com LangChain e Postgres
 
-## Objetivo
-
-Você deve entregar um software capaz de:
-
-- Ingestão: Ler um arquivo PDF e salvar suas informações em um banco de dados PostgreSQL com extensão pgVector.
-- Busca: Permitir que o usuário faça perguntas via linha de comando (CLI) e receba respostas baseadas apenas no conteúdo do PDF.
-
-## Exemplo no CLI
-
-Faça sua pergunta:
+Aplicação de linha de comando que lê um PDF, armazena seu conteúdo no PostgreSQL com pgVector e responde perguntas somente com base nele.
 
 ```
 PERGUNTA: Qual o faturamento da Empresa SuperTechIABrazil?
 RESPOSTA: O faturamento foi de 10 milhões de reais.
 
----
-
-Perguntas fora do contexto:
-
 PERGUNTA: Quantos clientes temos em 2024?
 RESPOSTA: Não tenho informações necessárias para responder sua pergunta.
 ```
 
-## Tecnologias obrigatórias
+## Pré-requisitos
 
-- Linguagem: Python
-- Framework: LangChain
-- Banco de dados: PostgreSQL + pgVector
-- Execução do banco de dados: Docker & Docker Compose (docker-compose fornecido no repositório de exemplo)
+- Python 3.12 (algumas dependências fixadas não têm pacote pronto para o 3.14)
+- Docker com Docker Compose
+- Uma [API Key da OpenAI](https://platform.openai.com/api-keys) com crédito
 
-## Pacotes recomendados
+## Configuração
 
-- Split: `from langchain_text_splitters import RecursiveCharacterTextSplitter`
-- Embeddings (OpenAI): `from langchain_openai import OpenAIEmbeddings`
-- Embeddings (Gemini): `from langchain_google_genai import GoogleGenerativeAIEmbeddings`
-- PDF: `from langchain_community.document_loaders import PyPDFLoader`
-- Ingestão: `from langchain_postgres import PGVector`
-- Busca: `similarity_search_with_score(query, k=10)`
+Execute todos os comandos na raiz do projeto.
 
-## OpenAI
+1. Crie o ambiente virtual e instale as dependências:
 
-- Crie uma API Key da OpenAI.
-- Você vai precisar de um modelo de embeddings e de um modelo de LLM para responder. Consulte a documentação oficial da OpenAI para ver os modelos disponíveis.
+   ```bash
+   python3.12 -m venv venv
+   source venv/bin/activate
+   pip install -r requirements.txt
+   ```
 
-## Gemini
+   Sem o Python 3.12 instalado, use o [uv](https://docs.astral.sh/uv/) no lugar do primeiro comando: `uv venv --seed --python 3.12 venv`.
 
-- Crie uma API Key da Google.
-- Você vai precisar de um modelo de embeddings e de um modelo de LLM para responder. Consulte a documentação oficial do Google para ver os modelos disponíveis.
+2. Crie o arquivo de configuração e preencha `OPENAI_API_KEY`:
 
-Os limites de requisições gratuitas dos modelos podem mudar com frequência. Para informações atualizadas, consulte a documentação oficial do Google.
+   ```bash
+   cp .env.example .env
+   ```
 
-## Escolha dos modelos
+| Variável | Uso |
+| --- | --- |
+| `OPENAI_API_KEY` | Chave da OpenAI |
+| `OPENAI_EMBEDDING_MODEL` | Modelo que gera os vetores |
+| `OPENAI_CHAT_MODEL` | Modelo que responde às perguntas |
+| `POSTGRES_PORT` | Porta do banco na sua máquina |
+| `DATABASE_URL` | Conexão com o banco |
+| `PG_VECTOR_COLLECTION_NAME` | Nome da collection de vetores |
+| `PDF_PATH` | Caminho do PDF |
 
-Este desafio não fixa modelos. Nomes e versões mudam com frequência e alguns são descontinuados, então faz parte do desafio consultar a documentação oficial do provedor que você escolher, ver quais modelos estão disponíveis no momento e selecionar os que atendem ao objetivo. Para o volume deste desafio, os modelos mais leves e baratos de cada provedor são suficientes.
+Se a porta 5432 já estiver em uso, altere-a em `POSTGRES_PORT` **e** em `DATABASE_URL`.
 
-Atenção: modelos de embedding diferentes geram vetores com dimensões diferentes. A tabela de vetores é criada na primeira ingestão, já com a dimensão do modelo que você escolheu. Se você trocar de modelo de embeddings depois disso, a ingestão passa a falhar por incompatibilidade de dimensão. Nesse caso é responsabilidade sua apagar a collection existente (ou o volume do banco) e refazer a ingestão do zero com o novo modelo.
+Se um modelo tiver sido descontinuado, escolha outro na [lista oficial](https://developers.openai.com/api/docs/models).
 
-## Requisitos
+## Execução
 
-### 1. Ingestão do PDF
+1. Suba o banco e confirme que `postgres_rag` está `healthy` e que `bootstrap_vector_ext`, que cria a extensão pgVector, terminou com `Exited (0)`:
 
-- O PDF deve ser dividido em chunks de 1000 caracteres com overlap de 150.
-- Cada chunk deve ser convertido em embedding.
-- Os vetores devem ser armazenados no banco de dados PostgreSQL com pgVector.
+   ```bash
+   docker compose up -d
+   docker compose ps -a
+   ```
 
-### 2. Consulta via CLI
+2. Faça a ingestão do PDF:
 
-Criar um script Python para simular um chat no terminal.
+   ```bash
+   python src/ingest.py
+   ```
 
-Passos ao receber uma pergunta:
+   Resultado esperado: `Ingestão concluída: 67 chunks armazenados.`
 
-- Vetorizar a pergunta.
-- Buscar os 10 resultados mais relevantes (k=10) no banco vetorial.
-- Montar o prompt e chamar a LLM.
-- Retornar a resposta ao usuário.
+   Na primeira execução, a biblioteca também mostra o aviso `Collection not found`, que pode ser ignorado.
 
-Prompt a ser utilizado:
+3. Inicie o chat. Para encerrar, digite `sair` ou use Ctrl+C:
 
-```
-CONTEXTO:
-{resultados concatenados do banco de dados}
+   ```bash
+   python src/chat.py
+   ```
 
-REGRAS:
-- Responda somente com base no CONTEXTO.
-- Se a informação não estiver explicitamente no CONTEXTO, responda:
-  "Não tenho informações necessárias para responder sua pergunta."
-- Nunca invente ou use conhecimento externo.
-- Nunca produza opiniões ou interpretações além do que está escrito.
+### Refazer a ingestão
 
-EXEMPLOS DE PERGUNTAS FORA DO CONTEXTO:
-Pergunta: "Qual é a capital da França?"
-Resposta: "Não tenho informações necessárias para responder sua pergunta."
+Cada ingestão substitui a anterior, sem duplicar dados. Não use o chat enquanto ela estiver rodando. Se ela falhar, corrija a causa e execute-a de novo.
 
-Pergunta: "Quantos clientes temos em 2024?"
-Resposta: "Não tenho informações necessárias para responder sua pergunta."
+Ao trocar `OPENAI_EMBEDDING_MODEL`, refaça a ingestão: vetores de modelos diferentes não são compatíveis.
 
-Pergunta: "Você acha isso bom ou ruim?"
-Resposta: "Não tenho informações necessárias para responder sua pergunta."
+## Como funciona
 
-PERGUNTA DO USUÁRIO:
-{pergunta do usuário}
+- `src/ingest.py`: divide o PDF em chunks de 1000 caracteres com overlap de 150, gera os embeddings e os grava no banco.
+- `src/search.py`: busca os 10 chunks mais relevantes para a pergunta, monta o prompt e chama a LLM.
+- `src/chat.py`: recebe as perguntas e mostra as respostas no terminal.
+- `src/config.py`: lê e valida as variáveis de ambiente.
 
-RESPONDA A "PERGUNTA DO USUÁRIO"
-```
+## Testes
 
-## Estrutura obrigatória do projeto
+Os testes não chamam a OpenAI, mas precisam do banco ativo e do arquivo `.env`:
 
-Faça um fork do repositório para utilizar a estrutura abaixo: https://github.com/devfullcycle/mba-ia-desafio-ingestao-busca
-
-```
-├── docker-compose.yml
-├── requirements.txt      # Dependências
-├── .env.example          # Template das variáveis de ambiente
-├── src/
-│   ├── ingest.py         # Script de ingestão do PDF
-│   ├── search.py         # Script de busca
-│   ├── chat.py           # CLI para interação com usuário
-├── document.pdf          # PDF para ingestão
-└── README.md             # Instruções de execução
+```bash
+python -m unittest discover -s tests
 ```
 
-## VirtualEnv para Python
+## Encerrar
 
-Crie e ative um ambiente virtual antes de instalar dependências:
-
-```
-python3 -m venv venv
-source venv/bin/activate
+```bash
+docker compose down
 ```
 
-## Ordem de execução
-
-1. Subir o banco de dados:
-
-```
-docker compose up -d
-```
-
-2. Executar ingestão do PDF:
-
-```
-python src/ingest.py
-```
-
-3. Rodar o chat:
-
-```
-python src/chat.py
-```
-
-## Entregável
-
-Repositório público no GitHub contendo todo o código-fonte e README com instruções claras de execução do projeto.
+Para apagar também os dados armazenados, use `docker compose down -v`.
